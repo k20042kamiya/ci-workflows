@@ -1,0 +1,21 @@
+# このリポジトリ自身の CI（他のリポジトリから呼ぶものではない）
+
+name: Self check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/common-checks.yml

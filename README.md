@@ -2,7 +2,7 @@
 
 自分のリポジトリで使い回す GitHub Actions の共通ワークフローを置くリポジトリです。
 
-> **状態**：方針だけ決めた段階です。ワークフローはまだありません。
+> **状態**：`common-checks.yml` と `ci-platformio.yml` があります。Go と Node はまだです。
 
 ## 目的
 
@@ -34,21 +34,49 @@
 
 同じ形のデプロイが2つ以上のリポジトリに出てきたら、そのとき共通化を検討します。
 
-## 予定しているファイル構成
+## ファイル構成
 
 ```
 .github/
 ├── workflows/
 │   ├── common-checks.yml   # ① 言語に関係ないチェック
-│   ├── ci-go.yml           # ② Go
-│   ├── ci-node.yml         # ② Node
+│   ├── ci-go.yml           # ② Go（未作成）
+│   ├── ci-node.yml         # ② Node（未作成）
 │   ├── ci-platformio.yml   # ② PlatformIO
 │   └── self-check.yml      # このリポジトリ自身の CI（呼び出し用ではない）
 ├── dependabot.yml
+├── zizmor.yml
 └── CODEOWNERS
 ```
 
-## 使い方（予定）
+## ワークフロー
+
+### common-checks.yml
+
+入力はありません。
+
+| ジョブ | 中身 |
+| --- | --- |
+| actionlint | ワークフローの書き間違い（`run:` の中は shellcheck でも検査） |
+| zizmor | ワークフローの危険な書き方（SHA 固定漏れ、権限の広すぎ、スクリプトインジェクションなど） |
+| gitleaks | 全履歴の秘密情報の混入。ログに秘密情報が出ないよう伏せ字にする |
+
+### ci-platformio.yml
+
+| ジョブ | 中身 |
+| --- | --- |
+| Test | `pio test`（PC上のテスト） |
+| Build | `pio run` と、RAM・フラッシュ使用量をジョブのサマリーに出す |
+
+| 入力 | 既定値 | 説明 |
+| --- | --- | --- |
+| `working-directory` | `.` | `platformio.ini` があるフォルダ |
+| `test-environments` | `native` | テストする環境（スペース区切り）。空ならテストしない |
+| `build-environments` | `""` | ビルドする環境（スペース区切り）。空なら `default_envs` |
+| `python-version` | `3.13` | PlatformIO を動かす Python |
+| `platformio-version` | `6.2.0` | PlatformIO のバージョン |
+
+## 使い方
 
 各リポジトリには、「いつ・どの権限で・何を呼ぶか」だけを書いた薄いワークフローを置きます。
 
@@ -62,8 +90,7 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -71,12 +98,29 @@ concurrency:
 
 jobs:
   checks:
+    permissions:
+      contents: read
     uses: k20042kamiya/ci-workflows/.github/workflows/common-checks.yml@v1
   ci:
+    permissions:
+      contents: read
     uses: k20042kamiya/ci-workflows/.github/workflows/ci-platformio.yml@v1
 ```
 
 todo のように複数の言語があるリポジトリは、`ci-go.yml` と `ci-node.yml` を両方呼びます。
+
+### 呼ぶ側に必要な zizmor の設定
+
+zizmor は既定で、`actions/*` 以外をタグで呼ぶと SHA 固定漏れとして失敗にします。このリポジトリを `@v1` で呼べるように、呼ぶ側のリポジトリに `.github/zizmor.yml` を置きます。
+
+```yaml
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "k20042kamiya/*": ref-pin   # 自分の共通ワークフローはタグでよい
+        "*": hash-pin               # それ以外は actions/* も含めて SHA 固定
+```
 
 ## いつ動くか
 
@@ -118,7 +162,9 @@ PR の段階で CI を通し、マージ後にもう一度 CI を通してから
 - **外部 Actions は SHA で固定する**：`uses: actions/checkout@<40文字のSHA>  # v4.2.2` のように書く。タグの付け替えによる乗っ取りを防ぐため
 - **SHA 固定を強制する設定**を、このリポジトリと呼ぶ側のリポジトリの両方でオンにする（Settings → Actions → General）
 - **外部 Actions はこのリポジトリにまとめる**：各リポジトリには外部 Actions をできるだけ書かない。SHA を管理する場所を1か所にするため
-- **Dependabot** で外部 Actions の SHA 更新 PR を自動で作る
+- **Dependabot** で外部 Actions の SHA 更新 PR を自動で作る。出たばかりのバージョンは乗っ取りの可能性があるので、7日待ってから更新する
+- **ツールのバージョンは手動で上げる**：actionlint、gitleaks、zizmor、PlatformIO は Dependabot の対象外。上げるときはバージョンとチェックサム（SHA256）を一緒に書き換える
+- **`$/` の自リポジトリ参照はまだ使わない**：actionlint が未対応なので、このリポジトリ内の呼び出しは `./` のまま。zizmor の該当ルールは `.github/zizmor.yml` で止めている
 - **ワークフロー依存のロックファイル**（`.github/workflows/actions.lock`）は、個人アカウントで使えるかを確かめてから導入する
 - **権限は最小にする**：既定は `contents: read`。必要なジョブだけ権限を足す
 - **CODEOWNERS** で `.github/workflows/` の変更に自分の承認を必須にする
@@ -126,7 +172,7 @@ PR の段階で CI を通し、マージ後にもう一度 CI を通してから
 
 ## 進め方
 
-1. このリポジトリに ① 言語に関係ないチェック と ② PlatformIO の CI を作る
-2. esp32-heater-switch から呼ぶ
+1. ~~このリポジトリに ① 言語に関係ないチェック と ② PlatformIO の CI を作る~~（済）
+2. `v1.0.0` を出して、esp32-heater-switch から呼ぶ
 3. todo の Go と Node の CI を ② に移す。デプロイは todo に残す
 4. 似たデプロイが2つ以上になったら、③ の共通化を検討する

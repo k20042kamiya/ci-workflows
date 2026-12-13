@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # ワークフローで使う外部 Actions の SHA を更新する
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # 出たばかりのバージョンは乗っ取りの可能性があるので、7日待ってから更新する
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]

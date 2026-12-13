@@ -1,0 +1,6 @@
+# zizmor の設定
+rules:
+  # 新しい自リポジトリ参照（$/...）は actionlint がまだ対応していないので、
+  # 対応するまでは ./... のままにする
+  self-repository:
+    disable: true

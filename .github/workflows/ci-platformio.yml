@@ -1,0 +1,129 @@
+# PlatformIO の CI
+#   - test  : PC上のテスト（pio test）
+#   - build : 実機向けのビルド（pio run）と、RAM・フラッシュ使用量のレポート
+#
+# 呼び方:
+#   jobs:
+#     ci:
+#       permissions:
+#         contents: read
+#       uses: k20042kamiya/ci-workflows/.github/workflows/ci-platformio.yml@v1
+#       with:
+#         test-environments: native
+
+name: PlatformIO CI
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: platformio.ini があるフォルダ
+        type: string
+        default: "."
+      test-environments:
+        description: テストする環境（スペース区切り）。空ならテストしない
+        type: string
+        default: native
+      build-environments:
+        description: ビルドする環境（スペース区切り）。空なら platformio.ini の default_envs
+        type: string
+        default: ""
+      python-version:
+        description: PlatformIO を動かす Python のバージョン
+        type: string
+        default: "3.13"
+      platformio-version:
+        description: PlatformIO のバージョン
+        type: string
+        default: "6.2.0"
+
+permissions: {}
+
+jobs:
+  test:
+    name: Test
+    if: inputs.test-environments != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.platformio
+            ${{ inputs.working-directory }}/.pio/libdeps
+          key: pio-test-${{ runner.os }}-${{ inputs.platformio-version }}-${{ hashFiles(format('{0}/platformio.ini', inputs.working-directory)) }}
+
+      - name: Install PlatformIO
+        env:
+          PIO_VERSION: ${{ inputs.platformio-version }}
+        run: pip install "platformio==${PIO_VERSION}"
+
+      - name: Run tests
+        env:
+          ENVS: ${{ inputs.test-environments }}
+        run: |
+          args=()
+          for env in $ENVS; do args+=(-e "$env"); done
+          pio test "${args[@]}"
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.platformio
+            ${{ inputs.working-directory }}/.pio/libdeps
+          key: pio-build-${{ runner.os }}-${{ inputs.platformio-version }}-${{ hashFiles(format('{0}/platformio.ini', inputs.working-directory)) }}
+
+      - name: Install PlatformIO
+        env:
+          PIO_VERSION: ${{ inputs.platformio-version }}
+        run: pip install "platformio==${PIO_VERSION}"
+
+      - name: Build
+        env:
+          ENVS: ${{ inputs.build-environments }}
+        run: |
+          args=()
+          for env in $ENVS; do args+=(-e "$env"); done
+          pio run "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Report RAM and flash usage
+        run: |
+          {
+            echo "## RAM / Flash usage"
+            echo '```'
+            grep -E '^(Processing |RAM:|Flash:)' "$RUNNER_TEMP/build.log" || echo "(no size info)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
