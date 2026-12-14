@@ -45,8 +45,7 @@
 │   ├── ci-platformio.yml   # ② PlatformIO
 │   └── self-check.yml      # このリポジトリ自身の CI（呼び出し用ではない）
 ├── dependabot.yml
-├── zizmor.yml
-└── CODEOWNERS
+└── zizmor.yml
 ```
 
 ## ワークフロー
@@ -66,15 +65,17 @@
 | ジョブ | 中身 |
 | --- | --- |
 | Test | `pio test`（PC上のテスト） |
-| Build | `pio run` と、RAM・フラッシュ使用量をジョブのサマリーに出す |
+| Build | `pio run` と、RAM・フラッシュ使用量をジョブのサマリーに出す（ビルドが失敗しても出す） |
 
 | 入力 | 既定値 | 説明 |
 | --- | --- | --- |
 | `working-directory` | `.` | `platformio.ini` があるフォルダ |
 | `test-environments` | `native` | テストする環境（スペース区切り）。空ならテストしない |
-| `build-environments` | `""` | ビルドする環境（スペース区切り）。空なら `default_envs` |
+| `build-environments` | `""` | ビルドする環境（スペース区切り）。空なら `platformio.ini` の `default_envs`。どちらもなければ失敗する（※） |
 | `python-version` | `3.13` | PlatformIO を動かす Python |
 | `platformio-version` | `6.2.0` | PlatformIO のバージョン |
+
+※ `pio run` は環境を指定しないと、`default_envs` がなければ全環境をビルドします。テスト用の `native` 環境までビルドして `Arduino.h` がないと失敗するので、ビルド対象が決まらないときは分かりやすいメッセージで止めます。
 
 ## 使い方
 
@@ -94,7 +95,8 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # PR は新しいプッシュで古い実行を止める。main はマージごとに最後まで流す
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -167,7 +169,7 @@ PR の段階で CI を通し、マージ後にもう一度 CI を通してから
 - **`$/` の自リポジトリ参照はまだ使わない**：actionlint が未対応なので、このリポジトリ内の呼び出しは `./` のまま。zizmor の該当ルールは `.github/zizmor.yml` で止めている
 - **ワークフロー依存のロックファイル**（`.github/workflows/actions.lock`）は、個人アカウントで使えるかを確かめてから導入する
 - **権限は最小にする**：既定は `contents: read`。必要なジョブだけ権限を足す
-- **CODEOWNERS** で `.github/workflows/` の変更に自分の承認を必須にする
+- **ブランチ保護**：main は「CI が通らないとマージできない」だけを必須にする。1人で運用していて自分の PR は自分で承認できないので、レビューの承認は必須にしない（CODEOWNERS も置かない）
 - `run:` で入れるツールは、バージョンを指定して入れる（例：`pip install platformio==x.y.z`）。SHA 固定の対象は `uses:` だけなので
 
 ## 進め方

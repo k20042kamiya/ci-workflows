@@ -25,7 +25,7 @@ on:
         type: string
         default: native
       build-environments:
-        description: ビルドする環境（スペース区切り）。空なら platformio.ini の default_envs
+        description: ビルドする環境（スペース区切り）。空なら platformio.ini の default_envs。どちらもなければ失敗する
         type: string
         default: ""
       python-version:
@@ -66,6 +66,8 @@ jobs:
             ~/.platformio
             ${{ inputs.working-directory }}/.pio/libdeps
           key: pio-test-${{ runner.os }}-${{ inputs.platformio-version }}-${{ hashFiles(format('{0}/platformio.ini', inputs.working-directory)) }}
+          # platformio.ini を変えたときも、前のキャッシュを土台にする
+          restore-keys: pio-test-${{ runner.os }}-${{ inputs.platformio-version }}-
 
       - name: Install PlatformIO
         env:
@@ -76,8 +78,15 @@ jobs:
         env:
           ENVS: ${{ inputs.test-environments }}
         run: |
+          # 空白で分けるだけにする（* などをファイル名に展開させない）
+          read -ra envs <<< "$ENVS"
+          if [ "${#envs[@]}" -eq 0 ]; then
+            # 空白だけが渡されたとき。-e なしの pio test は全環境をテストしてしまう
+            echo "::notice::test-environments が空なのでテストしません"
+            exit 0
+          fi
           args=()
-          for env in $ENVS; do args+=(-e "$env"); done
+          for env in "${envs[@]}"; do args+=(-e "$env"); done
           pio test "${args[@]}"
 
   build:
@@ -105,6 +114,7 @@ jobs:
             ~/.platformio
             ${{ inputs.working-directory }}/.pio/libdeps
           key: pio-build-${{ runner.os }}-${{ inputs.platformio-version }}-${{ hashFiles(format('{0}/platformio.ini', inputs.working-directory)) }}
+          restore-keys: pio-build-${{ runner.os }}-${{ inputs.platformio-version }}-
 
       - name: Install PlatformIO
         env:
@@ -115,12 +125,30 @@ jobs:
         env:
           ENVS: ${{ inputs.build-environments }}
         run: |
+          read -ra envs <<< "$ENVS"
+          if [ "${#envs[@]}" -eq 0 ]; then
+            # 指定がないときは default_envs に任せる。default_envs もないと
+            # pio run が全環境（テスト用の native も）をビルドしてしまうので止める
+            has_default=$(pio project config --json-output | python -c '
+          import json, sys
+          for section, options in json.load(sys.stdin):
+              if section == "platformio" and any(k == "default_envs" and v for k, v in options):
+                  print("yes")
+          ')
+            if [ "$has_default" != "yes" ]; then
+              echo "::error::ビルドする環境が決まりません。呼ぶ側で build-environments を指定するか、platformio.ini の [platformio] に default_envs を書いてください"
+              exit 1
+            fi
+          fi
           args=()
-          for env in $ENVS; do args+=(-e "$env"); done
+          for env in "${envs[@]}"; do args+=(-e "$env"); done
           pio run "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log"
 
+      # ビルドが失敗しても（容量オーバーなど）使用量は出す
       - name: Report RAM and flash usage
+        if: ${{ !cancelled() }}
         run: |
+          if [ ! -f "$RUNNER_TEMP/build.log" ]; then exit 0; fi
           {
             echo "## RAM / Flash usage"
             echo '```'
